@@ -46,6 +46,33 @@ class FetchCspHeaderTest extends TestCase
         $this->assertSame(['script-src' => ["'self'", 'https://cdn.test']], $cspHeader->getPolicies());
     }
 
+    public function testFetchesRelativeUrlWithLeadingSlash(): void
+    {
+        $history = [];
+        $this->createFetchCspHeader([new Response(200)], $history)->fetch('/checkout/cart');
+
+        $this->assertSame($this->getDefaultStoreUrl() . 'checkout/cart', (string)$history[0]['request']->getUri());
+    }
+
+    /**
+     * @magentoDataFixture Magento/Store/_files/second_store.php
+     */
+    public function testUsesDefaultStoreViewWithMultipleStores(): void
+    {
+        $storeManager = ObjectManager::getInstance()->get(StoreManagerInterface::class);
+        $storeManager->reinitStores();
+        $secondStore = $storeManager->getStore('fixture_second_store');
+        $this->assertInstanceOf(Store::class, $secondStore);
+        $this->assertNotSame($this->getDefaultStoreUrl(), $secondStore->getUrl());
+
+        $history = [];
+        $this->createFetchCspHeader([new Response(200)], $history)->fetch('checkout/cart');
+
+        $requestUrl = (string)$history[0]['request']->getUri();
+        $this->assertSame($this->getDefaultStoreUrl() . 'checkout/cart', $requestUrl);
+        $this->assertStringNotContainsString('fixture_second_store', $requestUrl);
+    }
+
     public function testCreatesStrictCspHeader(): void
     {
         $history = [];
@@ -55,6 +82,14 @@ class FetchCspHeaderTest extends TestCase
 
         $this->assertFalse($cspHeader->isReporting());
         $this->assertSame(['default-src' => ["'self'"]], $cspHeader->getPolicies());
+    }
+
+    private function getDefaultStoreUrl(): string
+    {
+        $store = ObjectManager::getInstance()->get(StoreManagerInterface::class)->getDefaultStoreView();
+        $this->assertInstanceOf(Store::class, $store);
+
+        return $store->getUrl();
     }
 
     private function createFetchCspHeader(array $responses, array &$history): FetchCspHeader

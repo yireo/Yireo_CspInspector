@@ -11,6 +11,9 @@ use Magento\Csp\Api\CspRendererInterface;
 use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\Response\Http as HttpResponse;
 use Magento\TestFramework\TestCase\AbstractController;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Tester\CommandTester;
+use Yireo\CspInspector\Console\Command\InspectPolicyCommand;
 use Yireo\CspInspector\Model\CspHeader;
 use Yireo\CspInspector\Util\FetchCspHeader;
 
@@ -47,6 +50,71 @@ class MagentoCspHeaderCompatibilityTest extends AbstractController
 
         $this->assertTrue($cspHeader->isReporting());
         $this->assertPoliciesMatch($headers['Content-Security-Policy-Report-Only'], $cspHeader);
+    }
+
+    /**
+     * @magentoConfigFixture current_store csp/mode/storefront/report_only 0
+     */
+    public function testKeepsReportOnlyHeaderNextToEnforcedMagentoCspHeader(): void
+    {
+        $headers = $this->getMagentoCspHeaders();
+        $headers['Content-Security-Policy-Report-Only'] = ["img-src 'self' https://report-only.test"];
+
+        $cspHeader = $this->fetchWithHeaders($headers);
+
+        $this->assertFalse($cspHeader->isReporting());
+        $this->assertPoliciesMatch($headers['Content-Security-Policy'], $cspHeader);
+        $this->assertSame(
+            ['img-src' => ["'self'", 'https://report-only.test']],
+            $cspHeader->getReportOnlyPolicies()
+        );
+    }
+
+    /**
+     * @magentoConfigFixture current_store csp/mode/storefront/report_only 0
+     */
+    public function testInspectPolicyCommandClassifiesMagentoScriptSrcValues(): void
+    {
+        $headers = $this->getMagentoCspHeaders();
+        $scriptSrcValues = $this->fetchWithHeaders($headers)->getPolicies()['script-src'];
+
+        $command = ObjectManager::getInstance()->create(
+            InspectPolicyCommand::class,
+            ['fetchCspHeader' => $this->createFetchCspHeader($headers)]
+        );
+        $commandTester = new CommandTester($command);
+        $commandTester->execute(['policy' => 'script-src']);
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode());
+        $expectedRows = array_map(fn (string $value) => [$this->getExpectedType($value), $value], $scriptSrcValues);
+        $this->assertSame($expectedRows, $this->getRows($commandTester->getDisplay()));
+    }
+
+    private function getExpectedType(string $value): string
+    {
+        if (preg_match("/^'sha(256|384|512)-/", $value)) {
+            return 'Hash';
+        }
+
+        return str_starts_with($value, "'") ? 'Generic' : 'Domain';
+    }
+
+    private function getRows(string $output): array
+    {
+        $rows = [];
+        foreach (explode("\n", $output) as $line) {
+            $line = trim($line, " \f\n\r\t\v\x00");
+            if (!str_starts_with($line, '|')) {
+                continue;
+            }
+
+            $rows[] = array_map(
+                fn (string $cell) => trim($cell, " \f\n\r\t\v\x00"),
+                explode('|', trim($line, '|'))
+            );
+        }
+
+        return $rows;
     }
 
     private function assertPoliciesMatch(string|array $headerValue, CspHeader $cspHeader): void
@@ -90,15 +158,15 @@ class MagentoCspHeaderCompatibilityTest extends AbstractController
 
     private function fetchWithHeaders(array $headers): CspHeader
     {
+        return $this->createFetchCspHeader($headers)->fetch('/');
+    }
+
+    private function createFetchCspHeader(array $headers): FetchCspHeader
+    {
         $handlerStack = HandlerStack::create(new MockHandler([new Response(200, $headers)]));
         $clientFactory = $this->createMock(ClientFactory::class);
         $clientFactory->method('create')->willReturn(new Client(['handler' => $handlerStack]));
 
-        $fetchCspHeader = ObjectManager::getInstance()->create(
-            FetchCspHeader::class,
-            ['clientFactory' => $clientFactory]
-        );
-
-        return $fetchCspHeader->fetch('/');
+        return ObjectManager::getInstance()->create(FetchCspHeader::class, ['clientFactory' => $clientFactory]);
     }
 }
