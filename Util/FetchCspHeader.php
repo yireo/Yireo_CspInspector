@@ -70,7 +70,7 @@ class FetchCspHeader
                 throw new RuntimeException('No default store view found to resolve a relative URL');
             }
 
-            $url = $store->getUrl() . $url;
+            $url = $store->getUrl() . ltrim($url, '/');
         }
 
         if (preg_match('#//$#', $url)) {

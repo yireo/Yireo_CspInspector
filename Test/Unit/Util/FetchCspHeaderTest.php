@@ -4,6 +4,7 @@ namespace Yireo\CspInspector\Test\Unit\Util;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientFactory;
+use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
@@ -37,12 +38,24 @@ class FetchCspHeaderTest extends TestCase
     {
         return [
             ['checkout/cart', 'https://example.com/checkout/cart'],
+            ['/checkout/cart', 'https://example.com/checkout/cart'],
+            ['', 'https://example.com/'],
             ['/', 'https://example.com/'],
             ['?foo=bar', 'https://example.com/?foo=bar'],
             ['http://other.test/foo', 'http://other.test/foo'],
             ['https://other.test/foo', 'https://other.test/foo'],
             ['https://other.test//', 'https://other.test/'],
         ];
+    }
+
+    public function testResolvesRelativeUrlAgainstStoreUrlWithIndexPhp(): void
+    {
+        $this->createFetchCspHeader(
+            [new Response(200)],
+            $this->createStoreManager('http://localhost/index.php/')
+        )->fetch('/checkout/cart');
+
+        $this->assertSame('http://localhost/index.php/checkout/cart', (string)$this->history[0]['request']->getUri());
     }
 
     public function testDoesNotUseStoreManagerForAbsoluteUrl(): void
@@ -122,6 +135,38 @@ class FetchCspHeaderTest extends TestCase
         $this->assertSame(['default-src' => ["'self'"]], $cspHeader->getPolicies());
     }
 
+    public function testFailsAfterTooManyRedirects(): void
+    {
+        $responses = [];
+        for ($i = 0; $i < 7; $i++) {
+            $responses[] = new Response(302, ['Location' => 'https://example.com/loop' . $i]);
+        }
+
+        $this->expectException(GuzzleException::class);
+        $this->createFetchCspHeader($responses)->fetch('/', true, true);
+    }
+
+    public function testReportsStatusOfFinalUrlWhenFollowingRedirects(): void
+    {
+        $cspHeader = $this->createFetchCspHeader([
+            new Response(301, ['Location' => 'https://example.com/missing']),
+            new Response(404, ['Content-Security-Policy' => "default-src 'none'"]),
+        ])->fetch('/', true, true);
+
+        $this->assertSame(404, $cspHeader->getStatusCode());
+        $this->assertSame('https://example.com/missing', $cspHeader->getUrl());
+        $this->assertSame('', $cspHeader->getRedirectLocation());
+    }
+
+    public function testKeepsRelativeRedirectLocation(): void
+    {
+        $cspHeader = $this->createFetchCspHeader([new Response(302, ['Location' => '/customer/account/login'])])
+            ->fetch('/');
+
+        $this->assertTrue($cspHeader->isRedirect());
+        $this->assertSame('/customer/account/login', $cspHeader->getRedirectLocation());
+    }
+
     public function testReportsErrorStatusInsteadOfThrowing(): void
     {
         $cspHeader = $this->createFetchCspHeader([
@@ -180,6 +225,7 @@ class FetchCspHeaderTest extends TestCase
                 false,
                 ['default-src' => ["'self'"], 'script-src' => ['https://cdn.test']],
             ],
+            // Comma-separated policies are merged on purpose, with the first occurrence of a directive winning
             'comma-separated policies' => [
                 ['Content-Security-Policy' => "default-src 'self', script-src https://cdn.test"],
                 false,
@@ -194,6 +240,16 @@ class FetchCspHeaderTest extends TestCase
                 ['Content-Security-Policy' => "script-src   'self' \t https://cdn.test  "],
                 false,
                 ['script-src' => ["'self'", 'https://cdn.test']],
+            ],
+            'directive names are lowercased' => [
+                ['Content-Security-Policy' => "Script-Src 'self'; IMG-SRC data:"],
+                false,
+                ['script-src' => ["'self'"], 'img-src' => ['data:']],
+            ],
+            'header names are case-insensitive' => [
+                ['content-security-policy' => "default-src 'self'"],
+                false,
+                ['default-src' => ["'self'"]],
             ],
             'empty directives' => [
                 ['Content-Security-Policy' => "default-src 'self';; ; upgrade-insecure-requests;"],
@@ -217,13 +273,20 @@ class FetchCspHeaderTest extends TestCase
         $cspHeaderFactory = $this->createMock(CspHeaderFactory::class);
         $cspHeaderFactory->method('create')->willReturnCallback(fn (array $data) => new CspHeader(...$data));
 
-        if ($storeManager === null) {
-            $store = $this->createMock(Store::class);
-            $store->method('getUrl')->willReturn(self::STORE_URL);
-            $storeManager = $this->createMock(StoreManagerInterface::class);
-            $storeManager->method('getDefaultStoreView')->willReturn($store);
-        }
+        return new FetchCspHeader(
+            $storeManager ?? $this->createStoreManager(self::STORE_URL),
+            $clientFactory,
+            $cspHeaderFactory
+        );
+    }
 
-        return new FetchCspHeader($storeManager, $clientFactory, $cspHeaderFactory);
+    private function createStoreManager(string $storeUrl): StoreManagerInterface
+    {
+        $store = $this->createMock(Store::class);
+        $store->method('getUrl')->willReturn($storeUrl);
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getDefaultStoreView')->willReturn($store);
+
+        return $storeManager;
     }
 }
