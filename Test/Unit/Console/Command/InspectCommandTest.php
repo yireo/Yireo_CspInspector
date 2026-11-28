@@ -4,6 +4,7 @@ namespace Yireo\CspInspector\Test\Unit\Console\Command;
 
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request;
+use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -94,6 +95,44 @@ class InspectCommandTest extends TestCase
         $commandTester = $this->executeWith(new CspHeader('https://example.com/', false, ['img-src' => []], [], 404));
 
         $this->assertMatchesRegularExpression('/Status\s*\|\s*404/', $commandTester->getDisplay());
+    }
+
+    public function testRendersNonSuccessStatusInReportingMode(): void
+    {
+        $commandTester = $this->executeWith(new CspHeader('https://example.com/', true, ['img-src' => []], [], 503));
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode());
+        $output = $commandTester->getDisplay();
+        $this->assertMatchesRegularExpression('/Status\s*\|\s*503/', $output);
+        $this->assertStringContainsString('Reporting Mode', $output);
+    }
+
+    public function testEscapesRedirectValues(): void
+    {
+        $commandTester = $this->executeWith(new CspHeader(
+            'https://example.com/<fg=red>x</>',
+            false,
+            [],
+            [],
+            302,
+            'https://evil.test/<href=https://evil.test>y</>'
+        ));
+
+        $output = $commandTester->getDisplay();
+        $this->assertStringContainsString('https://example.com/<fg=red>x</>', $output);
+        $this->assertStringContainsString('https://evil.test/<href=https://evil.test>y</>', $output);
+    }
+
+    public function testFailsGracefullyOnInvalidArgument(): void
+    {
+        $fetchCspHeader = $this->createMock(FetchCspHeader::class);
+        $fetchCspHeader->method('fetch')->willThrowException(new InvalidArgumentException('Invalid URI'));
+
+        $commandTester = new CommandTester(new InspectCommand($fetchCspHeader));
+        $commandTester->execute(['url' => 'http://']);
+
+        $this->assertSame(Command::FAILURE, $commandTester->getStatusCode());
+        $this->assertStringContainsString('Failed to fetch URL http://: Invalid URI', $commandTester->getDisplay());
     }
 
     public function testReportsRedirect(): void

@@ -46,4 +46,25 @@ class CspHeaderTest extends TestCase
     {
         $this->assertFalse((new CspHeader('', false, [], [], 304))->isRedirect());
     }
+
+    /**
+     * @dataProvider getRedirectStatuses
+     */
+    public function testIsRedirect(int $statusCode, string $location, bool $expected): void
+    {
+        $this->assertSame($expected, (new CspHeader('', false, [], [], $statusCode, $location))->isRedirect());
+    }
+
+    public static function getRedirectStatuses(): array
+    {
+        return [
+            [299, '/foo', false],
+            [300, '/foo', true],
+            [301, '/foo', true],
+            [399, '/foo', true],
+            [400, '/foo', false],
+            [300, '', false],
+            [399, '', false],
+        ];
+    }
 }
