@@ -53,6 +53,85 @@ class InspectPolicyCommandTest extends TestCase
         ], $rows);
     }
 
+    /**
+     * @dataProvider getPolicyValues
+     */
+    public function testDetectsPolicyType(string $value, string $expectedType): void
+    {
+        $commandTester = $this->executeWith(
+            new CspHeader('https://example.com/', false, ['script-src' => [$value]]),
+            'script-src'
+        );
+
+        $this->assertSame([[$expectedType, $value]], $this->getRows($commandTester->getDisplay()));
+    }
+
+    public static function getPolicyValues(): array
+    {
+        return [
+            ["'sha256-abc='", 'Hash'],
+            ["'sha384-abc='", 'Hash'],
+            ["'sha512-abc='", 'Hash'],
+            ["'nonce-abc'", 'Generic'],
+            ["'strict-dynamic'", 'Generic'],
+            ["'none'", 'Generic'],
+            ['data:', 'Domain'],
+            ['https:', 'Domain'],
+            ['*', 'Domain'],
+        ];
+    }
+
+    public function testFindsPolicyCaseInsensitively(): void
+    {
+        $commandTester = $this->executeWith(
+            new CspHeader('https://example.com/', false, ['script-src' => ["'self'"]]),
+            'SCRIPT-SRC'
+        );
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode());
+        $this->assertSame([['Generic', "'self'"]], $this->getRows($commandTester->getDisplay()));
+    }
+
+    public function testRendersEnforcedAndReportOnlyValuesOfSamePolicy(): void
+    {
+        $commandTester = $this->executeWith(new CspHeader(
+            'https://example.com/',
+            false,
+            ['script-src' => ["'self'"]],
+            ['script-src' => ['https://cdn.test']]
+        ), 'script-src');
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode());
+        $output = $commandTester->getDisplay();
+        $this->assertSame([['Generic', "'self'"], ['Domain', 'https://cdn.test']], $this->getRows($output));
+        $this->assertSame(1, substr_count($output, 'Report-Only:'));
+        $this->assertGreaterThan(strpos($output, "'self'"), strpos($output, 'Report-Only:'));
+        $this->assertLessThan(strpos($output, 'https://cdn.test'), strpos($output, 'Report-Only:'));
+    }
+
+    public function testRendersReportingModeWithoutReportOnlyLabel(): void
+    {
+        $commandTester = $this->executeWith(
+            new CspHeader('https://example.com/', true, ['script-src' => ["'self'"]]),
+            'script-src'
+        );
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode());
+        $this->assertStringNotContainsString('Report-Only', $commandTester->getDisplay());
+        $this->assertSame([['Generic', "'self'"]], $this->getRows($commandTester->getDisplay()));
+    }
+
+    public function testSucceedsForPolicyWithoutValues(): void
+    {
+        $commandTester = $this->executeWith(
+            new CspHeader('https://example.com/', false, ['upgrade-insecure-requests' => []]),
+            'upgrade-insecure-requests'
+        );
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode());
+        $this->assertSame([], $this->getRows($commandTester->getDisplay()));
+    }
+
     public function testRendersReportOnlyPolicyValues(): void
     {
         $commandTester = $this->executeWith(new CspHeader(

@@ -72,7 +72,7 @@ class InspectPolicyCommand extends AbstractInspectCommand
 
     private function getPolicyType(string $value): string
     {
-        if (str_contains($value, "'sha256-")) {
+        if (preg_match("/'sha(256|384|512)-/", $value)) {
             return 'Hash';
         }
 
