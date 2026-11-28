@@ -51,10 +51,10 @@ export function uniquePath(path: string): string {
     return path + '?csp_inspector=' + Date.now();
 }
 
-export async function openPage(page: Page, path: string): Promise<Response> {
+export async function openPage(page: Page, path: string, expectedStatus = 200): Promise<Response> {
     const response = await page.goto('/' + path);
     expect(response, `Response of /${path}`).not.toBeNull();
-    expect(response!.status()).toBe(200);
+    expect(response!.status()).toBe(expectedStatus);
     return response!;
 }
 
@@ -74,7 +74,7 @@ export async function getBrowserPolicies(response: Response, mode: CspMode): Pro
     for (const directive of values.join(';').split(';')) {
         const parts = directive.trim().split(/\s+/).filter(part => part !== '');
         const name = parts.shift();
-        if (name) {
+        if (name && !(name in policies)) {
             policies[name] = parts;
         }
     }
@@ -138,22 +138,24 @@ export function parseTable(output: string): string[][] {
     return rows;
 }
 
-export function inspect(path: string): {url: string, mode: string, policies: string[]} {
-    const result = runCli('csp:inspect', path);
+export function inspect(...args: string[]): {url: string, status: string | null, mode: string, policies: string[]} {
+    const result = runCli('csp:inspect', ...args);
     expect(result.status, result.output).toBe(0);
 
     const rows = Object.fromEntries(parseTable(result.output).map(([name, ...values]) => [name, values]));
-    expect(Object.keys(rows), result.output).toEqual(['URL', 'Mode', 'Policies']);
+    const expectedNames = rows['Status'] ? ['URL', 'Status', 'Mode', 'Policies'] : ['URL', 'Mode', 'Policies'];
+    expect(Object.keys(rows), result.output).toEqual(expectedNames);
 
     return {
         url: rows['URL'][0],
+        status: rows['Status'] ? rows['Status'][0] : null,
         mode: rows['Mode'][0],
         policies: rows['Policies'].filter(policy => policy !== ''),
     };
 }
 
-export function inspectPolicy(policy: string, path: string): Array<{type: string, value: string}> {
-    const result = runCli('csp:inspect:policy', policy, path);
+export function inspectPolicy(policy: string, ...args: string[]): Array<{type: string, value: string}> {
+    const result = runCli('csp:inspect:policy', policy, ...args);
     expect(result.status, result.output).toBe(0);
 
     return parseTable(result.output).map(([type, value]) => ({type, value}));
@@ -161,6 +163,10 @@ export function inspectPolicy(policy: string, path: string): Array<{type: string
 
 export function isNonce(value: string): boolean {
     return value.startsWith("'nonce-");
+}
+
+export function isHash(value: string): boolean {
+    return /^'sha(256|384|512)-/.test(value);
 }
 
 export {test, expect};
