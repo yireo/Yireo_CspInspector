@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.9] - 10 December 2026
+### Fixed
+- Relative URLs starting with a slash (like `/checkout/cart`) no longer end up with a double slash after the store URL
+- `sha384` and `sha512` policy values are now reported as hashes, not only `sha256`
+
 ## [1.0.8] - 25 November 2026
 ### Changed
 - Console commands only load the CSP fetcher (and Guzzle) when they actually run, so other `bin/magento` commands are no longer slowed down
